@@ -1,6 +1,6 @@
 # Ascension System
 
-A leveling-system habit tracker with two looks you can switch between in Profile (or with the ⇄ button at the top): **Sorcerer** (crimson ink, Grade 5 → Special Grade) and **System** (blue status window, E → SS+). Daily quests, training, nutrition and school each level up on their own, and five attributes (STR, AGI, VIT, INT, WIL) are graded like sorcerers: **Grade 5 → Grade 4 → Grade 3 → Semi-Grade 2 → Grade 2 → Semi-Grade 1 → Grade 1 → Special Grade**.
+A leveling-system habit tracker with two looks you can switch between in Profile (or with the ⇄ button at the top): **Sorcerer** (crimson ink, Grade 5 → Special Grade) and **System** (blue status window, E → SS+). Daily quests, training, nutrition and school each level up on their own, and nine attributes (STR, AGI, END, VIT, REC, INT, WIL, DIS, CHA) are graded like sorcerers: **Grade 5 → Grade 4 → Grade 3 → Semi-Grade 2 → Grade 2 → Semi-Grade 1 → Grade 1 → Special Grade**.
 
 ## Tabs
 
@@ -14,6 +14,7 @@ A leveling-system habit tracker with two looks you can switch between in Profile
 | **Stats** | Attribute radar, path levels, streaks, charts, weekly reports and achievements |
 | **Shop** (tap your coins) | Spend coins on real-life rewards you set yourself |
 | **Party** (from Profile) | Shared weekly leaderboard, each other's streaks, and a co-op boss |
+| **Friends** (from Profile) | Add friends by handle, compare grades, cheer or nudge each other, and a weekly XP duel |
 
 ## Features in more detail
 
@@ -37,6 +38,11 @@ There's also a native **Windows, macOS and Linux** app in [`desktop/`](desktop/R
 
 - **STR / AGI / VIT** come from real benchmarks (bench, squat, deadlift, overhead press, push-ups, pull-ups, 5K, mile, plank, resting heart rate). They're scaled to your bodyweight and sex. Until you log a benchmark, these stay provisional and can't go above Grade 3. Strength sets of 12 reps or fewer update your records automatically with an estimated one-rep max (Epley formula).
 - **INT / WIL**, skills and classes rank from points earned by studying, finishing tasks, quests and streaks. Streaks multiply quest rewards by up to ×1.5.
+- **END / REC / DIS / CHA** are worked out from your recent history and can go down as well as up. They stay locked (and out of your overall grade) until you have data for them:
+  - **END (Endurance):** your longest cardio session (distance or time) averaged with your cardio distance over the last 28 days.
+  - **REC (Recovery):** your average sleep over the last 14 nights (log it under **Fuel**), minus one grade if you trained all 7 of the last 7 days. Stays provisional until you've logged 7 of those nights.
+  - **DIS (Discipline):** the share of goals you hit over the last 28 days: quests cleared, days on your calorie target, weeks at your training target and tasks finished by their due date. Stays provisional for your first 14 days.
+  - **CHA (Charisma):** points for being in a party (10), each co-op boss beaten (25), each friend (5, up to 10 friends), each weekly duel won (8) and cheers you send (1 each, up to 2 a day).
 - **Paths** (Daily, Training, Nutrition, School) each have their own XP, level, rank and streak. Training streaks count weeks you hit your workout target.
 - **Nutrition targets** use Mifflin-St Jeor × activity level, ± about 7,700 kcal per kg of weekly change. Protein is set to 1.6–2.2 g per kg.
 
@@ -80,6 +86,15 @@ For the claude.ai copy (or before the GitHub build has the variables), paste the
 
 **Parties:** once signed in, open **Profile → Party** to create one, then send the invite code. Members see each other's level, rank, streak and weekly totals (not your logs), share a weekly leaderboard, and fight a co-op boss whose goals scale with party size.
 
+**Friends:** open **Profile → Friends**, pick a handle (like `@alex`), then add friends by their handle or send them your invite link (**Copy invite**). Once they accept:
+
+- You both see each other's name, level, grades, streak and weekly XP (never your logs). Someone you've only sent a request to can't see your card.
+- **Compare** overlays your attribute radar on theirs.
+- **Cheer** or **Nudge** them (up to 3 a day each). They see it when they next open the app, and as a push notification within the hour if they've turned on reminders.
+- **Weekly duel:** whoever earns more XP by Sunday night wins. Results are settled the next time you open the app. Duel wins, friends and cheers raise CHA, but they don't give XP or coins.
+
+If you set up cloud sync before friends existed, re-run [`supabase/setup.sql`](supabase/setup.sql) once to add the new tables.
+
 **Push reminders** ("2 quests left, resets in 3h" at 8 pm, "Quiz 5 due tomorrow" at 6 pm, the weekly report on Sunday at 7 pm, in your time zone):
 
 1. Generate keys once: `npx web-push generate-vapid-keys`.
@@ -95,4 +110,24 @@ Progress is saved in your browser, and to your account when cloud sync is on (th
 
 ## Development
 
-`src/app.html` is the whole app (no build step, no dependencies). `node scripts/build.mjs` wraps it into `_site/index.html` and adds the manifest, service worker (`src/sw.js`) and icons. `node .claude/serve.mjs` serves `_site` locally on port 8765.
+### Run it locally
+
+You only need [Node.js](https://nodejs.org) 18 or later. There's nothing to install.
+
+```bash
+npm start
+```
+
+Then open http://localhost:8765. Run `npm start` again after editing `src/app.html` to see your changes.
+
+| Command | What it does |
+| --- | --- |
+| `npm run build` | Builds the site into `_site/` |
+| `npm run serve` | Serves `_site/` without rebuilding |
+| `npm start` | Both of the above |
+
+### How it fits together
+
+`src/app.html` is the whole app (no dependencies). `scripts/build.mjs` wraps it into `_site/index.html` and adds the manifest, service worker (`src/sw.js`) and icons. `.claude/serve.mjs` is a tiny static server for `_site`.
+
+Cloud sync and push reminders stay off locally unless you set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `VAPID_PUBLIC_KEY` before building. You can also paste the Supabase details into **Profile → Cloud sync**.

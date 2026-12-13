@@ -145,6 +145,10 @@ h3{font-family:var(--f-body);font-weight:700;letter-spacing:.14em;text-transform
 .chip.VIT{color:#ff7fb0;border-color:#ff7fb0}
 .chip.INT{color:#8fb8ff;border-color:#8fb8ff}
 .chip.WIL{color:#f5c04a;border-color:#f5c04a}
+.chip.END{color:#3fd4c9;border-color:#3fd4c9}
+.chip.REC{color:#b7a3ff;border-color:#b7a3ff}
+.chip.DIS{color:#e8e3d6;border-color:#e8e3d6}
+.chip.CHA{color:#ffa3d8;border-color:#ffa3d8}
 .chip.plain{color:var(--muted);border-color:var(--line)}
 .chip.bs{color:var(--ink);border-color:var(--glow);background:var(--glow)}
 .qright{text-align:right}
@@ -426,6 +430,10 @@ h3{font-family:var(--f-display);font-weight:600;letter-spacing:.1em;text-transfo
 .chip.VIT{color:#ff6fa5;border-color:#6a2244;background:#2a0f1d}
 .chip.INT{color:#6fb4ff;border-color:#1f4577;background:#0d1d36}
 .chip.WIL{color:#ffc53d;border-color:#6a5016;background:#2a210a}
+.chip.END{color:#3fd4c9;border-color:#16585a;background:#0b2324}
+.chip.REC{color:#b7a3ff;border-color:#3e3277;background:#171331}
+.chip.DIS{color:#d9dde8;border-color:#454b5c;background:#181b24}
+.chip.CHA{color:#ff8fcf;border-color:#6a2453;background:#2a0f22}
 .chip.plain{color:var(--muted);border-color:var(--line);background:transparent}
 .chip.bs{color:#ff9f43;border-color:#6a4216;background:#2a1a0a}
 .qright{text-align:right}
@@ -664,8 +672,12 @@ function applyStyle(name){
   if(a)a.media=on?'not all':'all';if(b)b.media=on?'all':'not all';
   document.documentElement.dataset.style=on?'system':'sorcerer';
 }
-const STATS=['STR','AGI','VIT','INT','WIL'];
-const STAT_NAMES={STR:'Strength',AGI:'Agility',VIT:'Vitality',INT:'Intellect',WIL:'Willpower'};
+const STATS=['STR','AGI','END','VIT','REC','INT','WIL','DIS','CHA'];
+// Stats that earn points from quests, skills and the engine (the Rust engine tracks exactly these).
+const EARN_STATS=['STR','AGI','VIT','INT','WIL'];
+// Stats worked out from your history instead of points; see derivedTier().
+const DERIVED=['END','REC','DIS','CHA'];
+const STAT_NAMES={STR:'Strength',AGI:'Agility',VIT:'Vitality',INT:'Intellect',WIL:'Willpower',END:'Endurance',REC:'Recovery',DIS:'Discipline',CHA:'Charisma'};
 const PHYS=['STR','AGI','VIT'];
 const PATHK=['daily','train','fuel','school'];
 const PATHS={daily:{name:'Daily',full:'Daily Quests',tab:'home',col:'var(--p-daily)',hex:'#f5a623',unit:'day'},train:{name:'Training',full:'Training',tab:'train',col:'var(--p-train)',hex:'#ff6b4a',unit:'week'},fuel:{name:'Nutrition',full:'Nutrition',tab:'fuel',col:'var(--p-fuel)',hex:'#4fd18b',unit:'day'},school:{name:'School',full:'School',tab:'school',col:'var(--p-school)',hex:'#9a8cff',unit:'day'}};
@@ -750,13 +762,15 @@ function defaults(){
     style:'sorcerer',bm:{},hist:{},timer:null,bsLast:'',bsCount:0,created:t,dismissed:'',updatedAt:0,
     grades:[],cards:[],books:[],routines:[],meals:[],
     rewards:[{id:'rw_game',name:'1 h of gaming',cost:100},{id:'rw_cheat',name:'Cheat meal',cost:250},{id:'rw_show',name:'Episode of a show',cost:60}],
-    buys:[],coop:{},reportSeen:'',pomo:{work:25,brk:5}};
+    buys:[],coop:{},reportSeen:'',pomo:{work:25,brk:5},social:{friends:0,duels:{},cheers:{}}};
 }
 function normalize(s){
   const d=defaults();
   s=Object.assign({},d,s||{});
   ['skills','quests','tasks','classes','grades','cards','books','routines','meals','rewards','buys'].forEach(k=>{if(!Array.isArray(s[k]))s[k]=[]});
   if(!s.coop||typeof s.coop!=='object')s.coop={};
+  if(!s.social||typeof s.social!=='object')s.social={};
+  s.social={friends:+s.social.friends||0,duels:s.social.duels&&typeof s.social.duels==='object'?s.social.duels:{},cheers:s.social.cheers&&typeof s.social.cheers==='object'?s.social.cheers:{}};
   if(!s.pomo||!(s.pomo.work>0))s.pomo={work:25,brk:5};
   s.bm=s.bm||{};s.hist=s.hist||{};
   if(s.v!==2){ // migrate from v1: tasks gain a class and type
@@ -790,7 +804,7 @@ async function flush(){
   if(!docRef)return;
   if(writing){pending=true;return}
   writing=true;
-  try{prune();await docRef.set({s:JSON.parse(JSON.stringify(S)),at:S.updatedAt});setSync('cloud');if(sbUser)partyPublish()}catch(e){setSync('error')}
+  try{prune();await docRef.set({s:JSON.parse(JSON.stringify(S)),at:S.updatedAt});setSync('cloud');if(sbUser){partyPublish();frPublish()}}catch(e){setSync('error')}
   writing=false;
   if(pending){pending=false;flush()}
 }
@@ -822,7 +836,7 @@ async function sbStart(user){
     await sbPull(true);
     if(sbChan)sb.removeChannel(sbChan);
     sbChan=sb.channel('state-'+user.id).on('postgres_changes',{event:'*',schema:'public',table:'ascension_state',filter:'user_id=eq.'+user.id},pl=>{const d=pl.new;if(!d||!d.state||writing||pending)return;if((+d.updated_at||0)>(S.updatedAt||0))adopt(d.state)}).subscribe();
-    setSync('cloud');partySubscribe();render();
+    setSync('cloud');partySubscribe();frSubscribe();render();
   }catch(e){setSync('error');cloudMsg='Signed in, but the database isn\'t set up. Run supabase/setup.sql in your Supabase project.';render()}
 }
 async function sbPull(pushIfOlder){
@@ -831,7 +845,7 @@ async function sbPull(pushIfOlder){
   if(data&&data.state&&(+data.updated_at||0)>(S.updatedAt||0))adopt(data.state);
   else if(pushIfOlder)await flush();
 }
-function sbStop(){sbUser=null;docRef=null;if(sbChan&&sb)sb.removeChannel(sbChan);sbChan=null;partyUnsub();setSync('local')}
+function sbStop(){sbUser=null;docRef=null;if(sbChan&&sb)sb.removeChannel(sbChan);sbChan=null;partyUnsub();frUnsub();setSync('local')}
 // Small summary the reminder job reads, so it can say "2 quests left" without running the app.
 function digest(){
   const t=today(),h=S.hist[t]||{a:{}},sch=scheduledOn(t),R=C(),bw=R.boss[weekKey(t)];
@@ -845,7 +859,8 @@ let party={members:[],chan:null,err:'',busy:false},pubT=null,pubLast='';
 const PARTY_ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function myCard(){
   const R=C(),t=today(),wk=weekKey(t),ws=weekStats(wk,R),li=levelInfo(R.total,needH);
-  return {name:S.name||ST.person,lvl:li.L,rank:Math.floor(overall()),streak:R.streak.daily.cur,shields:R.streak.daily.shields,wk,xp:ws.xp,vals:weekCum(wk,R),boss:!!(R.boss[wk]&&R.boss[wk].won),at:Date.now()};
+  const pw=addDays(wk,-7);
+  return {name:S.name||ST.person,lvl:li.L,rank:Math.floor(overall()),streak:R.streak.daily.cur,shields:R.streak.daily.shields,wk,xp:ws.xp,vals:weekCum(wk,R),boss:!!(R.boss[wk]&&R.boss[wk].won),prev:{wk:pw,xp:weekStats(pw,R).xp},at:Date.now()};
 }
 function partyPublish(){
   if(!sb||!sbUser||!S.party)return;
@@ -914,6 +929,177 @@ function renderParty(){
   <div><button class="btn danger sm" data-act="pleave">Leave party</button></div>`;
 }
 
+// ================= friends: handles, requests, cheers, compare, weekly duels =================
+// Tables and access rules are in supabase/setup.sql (profiles, friendships, cheers).
+let fr={me:null,list:[],cards:{},names:{},cheers:[],chan:null,err:'',busy:false,loaded:false,cmp:null,prefill:''},frPubT=null,frPubLast='',frLoadT=null;
+const HANDLE_RE=/^[a-z0-9_]{3,20}$/;
+const FR_FRIEND_PTS=5,FR_FRIEND_MAX=10,FR_DUEL_PTS=8,FR_CHEER_DAY_MAX=2; // CHA points (see derivedTier)
+const frName=id=>{const c=fr.cards[id],n=fr.names[id];return (c&&c.name)||(n&&n.name)||'Friend'};
+const frHandle=id=>{const c=fr.cards[id],n=fr.names[id];return (c&&c.handle)||(n&&n.handle)||''};
+const frAccepted=()=>fr.list.filter(x=>x.status==='accepted');
+const frPair=id=>sbUser.id<id?[sbUser.id,id]:[id,sbUser.id];
+// A friend's XP for a given week, from their published card (null if we can't tell).
+function frWeekXp(card,wk){if(!card)return null;if(card.wk===wk)return +card.xp||0;if(card.prev&&card.prev.wk===wk)return +card.prev.xp||0;return null}
+function cardStats(){return Object.fromEntries(STATS.map(s=>{const x=statTier(s);return [s,x.src==='locked'?null:Math.round(x.t*100)/100]}))}
+
+async function frLoad(){
+  if(!sb||!sbUser)return;
+  const me=sbUser.id;
+  const [p,f,n,c]=await Promise.all([
+    sb.from('profiles').select('user_id,handle,name,card,updated_at'),
+    sb.from('friendships').select('a,b,requested_by,status,created_at'),
+    sb.rpc('linked_names'),
+    sb.from('cheers').select('id,from_user,to_user,kind,created_at,seen').order('created_at',{ascending:false}).limit(40)
+  ]);
+  fr.loaded=true;
+  if(p.error||f.error||n.error||c.error){fr.err='Could not load friends. Run the latest supabase/setup.sql in your Supabase project.';return}
+  fr.err='';
+  fr.cards=Object.fromEntries((p.data||[]).map(x=>[x.user_id,Object.assign({},x.card||{},{handle:x.handle,name:x.name||(x.card&&x.card.name)||x.handle,at:x.updated_at})]));
+  fr.me=(p.data||[]).find(x=>x.user_id===me)||null;
+  fr.names=Object.fromEntries((n.data||[]).map(x=>[x.user_id,x]));
+  fr.list=(f.data||[]).map(x=>({id:x.a===me?x.b:x.a,a:x.a,b:x.b,status:x.status,incoming:x.status==='pending'&&x.requested_by!==me,since:String(x.created_at||'').slice(0,10)}));
+  fr.cheers=c.data||[];
+  frSettle();
+  frCheerToasts();
+  if(fr.me)frPublish();
+}
+// Keep the parts of CHA that depend on friends in the save: friend count and last week's duel results.
+function frSettle(){
+  const friends=frAccepted(),n=friends.length,soc=S.social;
+  const t=today(),lw=addDays(weekKey(t),-7),R=C(),mine=weekStats(lw,R).xp;
+  const res=[];
+  for(const f of friends){
+    if((soc.duels[lw]||{})[f.id]!=null||(f.since&&f.since>addDays(lw,6)))continue;
+    const theirs=frWeekXp(fr.cards[f.id],lw);if(theirs==null||(!theirs&&!mine))continue;
+    res.push([f.id,mine>theirs?'w':mine<theirs?'l':'d',theirs]);
+  }
+  if(n===soc.friends&&!res.length)return;
+  commit(()=>{S.social.friends=n;if(res.length){const d=S.social.duels[lw]||(S.social.duels[lw]={});res.forEach(([id,r])=>d[id]=r)}});
+  const won=res.filter(r=>r[1]==='w');
+  if(won.length)sys('Duel won',`You out-earned ${won.map(r=>frName(r[0])).join(', ')} last week. +${FR_DUEL_PTS*won.length} CHA.`);
+}
+function frCheerToasts(){
+  const unseen=fr.cheers.filter(c=>c.to_user===sbUser.id&&!c.seen);if(!unseen.length)return;
+  const by={};unseen.forEach(c=>{(by[c.from_user]=by[c.from_user]||[]).push(c)});
+  Object.entries(by).slice(0,3).forEach(([id,cs])=>{const nudge=cs.some(c=>c.kind==='nudge');sys(nudge?`${frName(id)} nudged you`:`${frName(id)} cheered you on`,nudge?'Time to get a quest done.':`${cs.length>1?cs.length+' cheers':'A cheer'} for your progress.`)});
+  const ids=unseen.map(c=>c.id);unseen.forEach(c=>c.seen=true);
+  sb.from('cheers').update({seen:true}).in('id',ids).then(()=>{},()=>{});
+}
+function frPublish(){
+  if(!sb||!sbUser||!fr.me)return;
+  clearTimeout(frPubT);frPubT=setTimeout(async()=>{
+    const card=Object.assign(myCard(),{st:cardStats()}),key=JSON.stringify(Object.assign({},card,{at:0}));if(key===frPubLast)return;
+    const {error}=await sb.from('profiles').upsert({user_id:sbUser.id,handle:fr.me.handle,name:card.name.slice(0,40),card,updated_at:new Date().toISOString()});if(!error)frPubLast=key},1500);
+}
+function frQueue(){clearTimeout(frLoadT);frLoadT=setTimeout(()=>frLoad().then(()=>{if(['friends','home','profile'].includes(tab))render()}),300)}
+function frSubscribe(){
+  frUnsub();if(!sb||!sbUser)return;
+  frLoad().then(()=>{if(['friends','home','profile'].includes(tab))render()});
+  // Row-level security limits these to your own requests, cheers and friends' cards.
+  fr.chan=sb.channel('friends-'+sbUser.id)
+    .on('postgres_changes',{event:'*',schema:'public',table:'friendships'},frQueue)
+    .on('postgres_changes',{event:'INSERT',schema:'public',table:'cheers',filter:'to_user=eq.'+sbUser.id},frQueue)
+    .on('postgres_changes',{event:'*',schema:'public',table:'profiles'},frQueue).subscribe();
+}
+function frUnsub(){if(fr.chan&&sb)sb.removeChannel(fr.chan);fr.chan=null;fr.list=[];fr.cards={};fr.names={};fr.cheers=[];fr.me=null;fr.loaded=false}
+async function frClaim(h){
+  h=h.trim().toLowerCase().replace(/^@/,'');fr.claim=h;
+  if(!HANDLE_RE.test(h)){fr.err='Handles are 3–20 characters: lowercase letters, numbers and _.';render();return}
+  fr.busy=true;render();
+  const card=Object.assign(myCard(),{st:cardStats()});
+  const {error}=await sb.from('profiles').upsert({user_id:sbUser.id,handle:h,name:card.name.slice(0,40),card,updated_at:new Date().toISOString()});
+  fr.busy=false;
+  if(error){fr.err=/duplicate|unique/i.test(error.message||'')||error.code==='23505'?`@${h} is taken. Try another.`:'Could not save your handle. Is the latest supabase/setup.sql installed?';render();return}
+  fr.err='';await frLoad();render();sys('Handle saved',`Friends can add you as @${h}.`);
+}
+async function frAdd(h){
+  h=h.trim().toLowerCase().replace(/^@/,'');if(!h)return;
+  fr.prefill=h;fr.busy=true;fr.err='';render();
+  const {data,error}=await sb.rpc('find_profile',{h});
+  const found=!error&&data&&data[0];
+  if(!found){fr.busy=false;fr.err=`No one has the handle @${h}.`;render();return}
+  if(found.user_id===sbUser.id){fr.busy=false;fr.err='That\'s you.';render();return}
+  const ex=fr.list.find(x=>x.id===found.user_id);
+  if(ex){fr.busy=false;if(ex.incoming){await frAccept(found.user_id);return}fr.err=ex.status==='accepted'?`You're already friends with @${h}.`:`Request to @${h} already sent.`;render();return}
+  const [a,b]=frPair(found.user_id);
+  const r=await sb.from('friendships').insert({a,b,requested_by:sbUser.id});
+  fr.busy=false;fr.prefill='';
+  if(r.error){fr.err='Could not send the request. Try again.';render();return}
+  fr.names[found.user_id]=found;await frLoad();render();sys('Request sent',`@${found.handle} will see it next time they open the app.`);
+}
+async function frAccept(id){
+  const [a,b]=frPair(id);const {error}=await sb.from('friendships').update({status:'accepted'}).eq('a',a).eq('b',b);
+  if(error){sys('Could not accept','Try again.');return}
+  await frLoad();render();sys('Friend added',`You and ${frName(id)} can now see each other's progress.`);
+}
+async function frRemove(id,msg){
+  const [a,b]=frPair(id);const {error}=await sb.from('friendships').delete().eq('a',a).eq('b',b);
+  if(error){sys('Could not update','Try again.');return}
+  if(fr.cmp===id)fr.cmp=null;await frLoad();render();if(msg)sys(msg,'');
+}
+async function frCheer(id,kind){
+  const {error}=await sb.from('cheers').insert({to_user:id,kind});
+  if(error){sys('Not sent',`You can send ${frName(id)} up to 3 cheers or nudges a day.`);return}
+  const t=today();commit(()=>{S.social.cheers[t]=(S.social.cheers[t]||0)+1});
+  sys(kind==='nudge'?'Nudge sent':'Cheer sent',`${frName(id)} will see it next time they open the app.`);
+}
+function frInviteLink(){return `${location.origin+location.pathname}#friends/add/${fr.me?fr.me.handle:''}`}
+
+// Two-colour radar: you vs a friend.
+function cmpRadar(mine,theirs){
+  const cx=150,cy=140,R=100,n=STATS.length,max=TIERS.length;
+  const pt=(i,v)=>{const a=-Math.PI/2+i*2*Math.PI/n,r=R*v/max;return [cx+r*Math.cos(a),cy+r*Math.sin(a)]};
+  const ring=v=>STATS.map((_,i)=>pt(i,v).map(x=>x.toFixed(1)).join(',')).join(' ');
+  const poly=(vals,fill,stroke)=>`<polygon points="${vals.map((v,i)=>pt(i,Math.max(.3,v==null?0:v)).map(x=>x.toFixed(1)).join(',')).join(' ')}" fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+  let g='';[2,4,6,8].forEach(v=>{g+=`<polygon points="${ring(v)}" fill="none" stroke="#3a3c55"/>`});
+  STATS.forEach((s,i)=>{const [x,y]=pt(i,max);g+=`<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#3a3c55"/>`;const [lx,ly]=pt(i,max+2.2);g+=`<text x="${lx.toFixed(1)}" y="${(ly+4).toFixed(1)}" text-anchor="middle" fill="#f1efe9" font-size="12" font-weight="700" font-family="Zen Kaku Gothic New,sans-serif">${s}</text>`});
+  g+=poly(STATS.map(s=>theirs[s]),'rgba(255,143,207,.18)','#ff8fcf')+poly(STATS.map(s=>mine[s]),'rgba(90,170,255,.22)','#5aaaff');
+  return `<svg viewBox="0 0 300 285" role="img" aria-label="Attribute comparison radar">${g}</svg>`;
+}
+function frCompare(id){
+  const c=fr.cards[id];if(!c||!c.st)return `<section class="win"><p class="note">${esc(frName(id))} hasn't opened the app since friends were added, so there's nothing to compare yet.</p></section>`;
+  const mine=cardStats(),gradeOf=v=>v==null?'—':ST.rankLabel(tierName(v));
+  const rows=STATS.map(s=>{const a=mine[s],b=c.st[s],diff=a!=null&&b!=null?a-b:null;
+    return `<tr><td><span class="chip ${s}">${s}</span> <span class="note">${STAT_NAMES[s]}</span></td><td class="num">${esc(gradeOf(a))}</td><td class="num">${esc(gradeOf(b))}</td><td class="num" style="color:${diff==null?'var(--muted)':diff>=.5?'var(--good)':diff<=-.5?'var(--bad)':'var(--muted)'}">${diff==null?'':diff>=.5?'▲':diff<=-.5?'▼':'='}</td></tr>`}).join('');
+  return `<section class="win stack"><div class="row between wrap"><h3>You vs ${esc(frName(id))}</h3><button class="btn sm ghost" data-act="frcmp" data-id="">Close</button></div>
+    <div class="radarwrap" style="display:block">${cmpRadar(mine,c.st)}</div>${legend([['#5aaaff','You'],['#ff8fcf',frName(id)]])}
+    <div style="overflow-x:auto"><table class="st"><thead><tr><th>Attribute</th><th>You</th><th>${esc(frName(id))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+function friendsHomeCard(){
+  if(!sbUser||!fr.loaded)return '';
+  const inc=fr.list.filter(x=>x.incoming).length;if(!inc)return '';
+  return `<button class="win row between" data-act="tab" data-k="friends" style="text-align:left;width:100%"><div><div class="lbl">Friends</div><b>${inc} friend request${inc>1?'s':''}</b></div><span class="note">Open ›</span></button>`;
+}
+function renderFriends(){
+  const head=topbar('Friends');
+  if(!cloudCfg())return head+`<section class="win stack"><h3>Friends</h3><p class="note">Friends need cloud sync. Set it up in Profile → Cloud sync, then come back.</p><div><button class="btn pri" data-act="tab" data-k="profile">Open Profile</button></div></section>`;
+  if(!sbUser)return head+`<section class="win stack"><h3>Friends</h3><p class="note">Sign in under Profile → Cloud sync to add friends.</p><div><button class="btn pri" data-act="tab" data-k="profile">Sign in</button></div></section>`;
+  const errLine=fr.err?`<div class="note" style="color:var(--warn)">${esc(fr.err)}</div>`:'';
+  if(!fr.loaded)return head+`<section class="win"><p class="note">Loading…</p>${errLine}</section>`;
+  if(!fr.me)return head+`<section class="win stack"><h3>Pick a handle</h3><p class="note">Friends add you by your handle, like @${esc((S.name||'sorcerer').toLowerCase().replace(/[^a-z0-9_]/g,'').slice(0,20)||'sorcerer')}. Only friends see your level, grades, streak and weekly XP. Your logs stay private.</p>
+    <form class="row wrap" data-form="frclaim" style="gap:8px" autocomplete="off"><input name="h" placeholder="handle" value="${esc(fr.claim||'')}" maxlength="21" required style="flex:1;min-width:160px;text-transform:lowercase" aria-label="Handle" pattern="@?[A-Za-z0-9_]{3,20}"><button class="btn pri" type="submit" ${fr.busy?'disabled':''}>Save handle</button></form>${errLine}</section>`;
+  const t=today(),wk=weekKey(t),R=C(),myXp=weekStats(wk,R).xp;
+  const acc=frAccepted(),inc=fr.list.filter(x=>x.incoming),out=fr.list.filter(x=>x.status==='pending'&&!x.incoming);
+  const rec=id=>{let w=0,l=0;for(const k in S.social.duels){const r=S.social.duels[k][id];if(r==='w')w++;else if(r==='l')l++}return {w,l}};
+  const flame=ICON.flame.replace('<svg','<svg style="width:12px;height:12px;vertical-align:-1px"');
+  const board=[{id:sbUser.id,me:true,xp:myXp},...acc.map(f=>({id:f.id,xp:frWeekXp(fr.cards[f.id],wk)||0}))].sort((a,b)=>b.xp-a.xp);
+  const friendRow=f=>{const c=fr.cards[f.id]||{},r=rec(f.id),cur=frWeekXp(c,wk)||0,lead=myXp-cur;
+    return `<div class="win stack" style="gap:8px"><div class="row between wrap" style="gap:8px"><div style="min-width:0"><b style="overflow-wrap:anywhere">${esc(frName(f.id))}</b> <span class="note">@${esc(frHandle(f.id))}</span>
+      <div class="note num">Lv ${c.lvl||1} · ${esc(ST.rankLabel(TIERS[clamp(c.rank||0,0,7)]))} · ${flame}${c.streak||0} day streak</div>
+      <div class="note num">This week: ${fmtN(cur)} XP · ${lead>0?`you lead by ${fmtN(lead)}`:lead<0?`they lead by ${fmtN(-lead)}`:'tied'} · Duels ${r.w}–${r.l}</div></div></div>
+      <div class="row wrap" style="gap:6px"><button class="btn sm" data-act="frcheer" data-id="${f.id}" data-k="cheer">Cheer</button><button class="btn sm" data-act="frcheer" data-id="${f.id}" data-k="nudge">Nudge</button><button class="btn sm ${fr.cmp===f.id?'pri':''}" data-act="frcmp" data-id="${f.id}">Compare</button><button class="btn sm danger" data-act="frremove" data-id="${f.id}">Remove</button></div></div>`};
+  const recent=fr.cheers.filter(c=>c.to_user===sbUser.id).slice(0,8);
+  return head+`<section class="win stack"><div class="row between wrap"><div><div class="lbl">Your handle</div><b style="font-family:var(--f-display);font-size:1.2rem">@${esc(fr.me.handle)}</b></div><div class="row wrap" style="gap:8px"><button class="btn sm" data-act="frcopy">Copy invite</button><button class="btn sm ghost" data-act="frrefresh">Refresh</button></div></div>
+    <form class="row wrap" data-form="fradd" style="gap:8px" autocomplete="off"><input name="h" placeholder="Friend's handle" maxlength="21" required style="flex:1;min-width:160px;text-transform:lowercase" aria-label="Friend's handle" value="${esc(fr.prefill)}"><button class="btn pri" type="submit" ${fr.busy?'disabled':''}>Add friend</button></form>${errLine}</section>
+  ${inc.length?`<section class="stack"><h3>Requests</h3>${inc.map(f=>`<div class="lb"><span class="pos">?</span><div style="min-width:0"><b style="overflow-wrap:anywhere">${esc(frName(f.id))}</b> <span class="note">@${esc(frHandle(f.id))}</span></div><div class="row" style="gap:6px"><button class="btn sm pri" data-act="fraccept" data-id="${f.id}">Accept</button><button class="btn sm ghost" data-act="frdecline" data-id="${f.id}">Decline</button></div></div>`).join('')}</section>`:''}
+  ${fr.cmp&&acc.some(f=>f.id===fr.cmp)?frCompare(fr.cmp):''}
+  ${acc.length?`<section class="stack"><h3>This week's duel</h3><p class="note">Whoever earns the most XP by Sunday night wins. Each duel you win adds ${FR_DUEL_PTS} CHA points.</p>${board.map((m,i)=>`<div class="lb ${m.me?'me':''}"><span class="pos">${i+1}</span><div style="min-width:0;overflow-wrap:anywhere"><b>${m.me?'You':esc(frName(m.id))}</b></div><b class="num">${fmtN(m.xp)} XP</b></div>`).join('')}</section>
+  <section class="stack"><h3>Friends · ${acc.length}</h3>${acc.map(friendRow).join('')}</section>`:'<div class="empty">No friends yet. Share your handle or invite link, or add someone by their handle.</div>'}
+  ${out.length?`<section class="stack"><h3>Sent requests</h3>${out.map(f=>`<div class="lb"><span class="pos">…</span><div style="min-width:0"><b style="overflow-wrap:anywhere">${esc(frName(f.id))}</b> <span class="note">@${esc(frHandle(f.id))}</span></div><button class="btn sm ghost" data-act="frcancel" data-id="${f.id}">Cancel</button></div>`).join('')}</section>`:''}
+  ${recent.length?`<section class="win stack"><h3>Recent cheers</h3>${recent.map(c=>`<div class="note">${c.kind==='nudge'?'Nudge':'Cheer'} from <b>${esc(frName(c.from_user))}</b> · ${esc(shortDate(String(c.created_at).slice(0,10)))}</div>`).join('')}</section>`:''}
+  <p class="note">Friends see your name, level, grades, streak and weekly XP. Your logs stay private. Friends, duel wins and cheers you send raise CHA.</p>`;
+}
+
 // ================= push reminders =================
 const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const isStandalone=()=>(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
@@ -966,7 +1152,7 @@ function registerSW(){
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvt=e;if(tab==='profile')render()});
 addEventListener('online',()=>{if(docRef)flush();else setSync(syncState)});
 addEventListener('offline',()=>setSync(syncState));
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){CC=null;if(sbUser&&!writing&&!pending)sbPull(false).catch(()=>{});if(S.party&&sbUser)partyLoad().then(()=>{if(tab==='party')render()})}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){CC=null;if(sbUser&&!writing&&!pending)sbPull(false).catch(()=>{});if(S.party&&sbUser)partyLoad().then(()=>{if(tab==='party')render()});if(sbUser)frQueue()}});
 
 async function connect(){
   if(!window.claude||!window.claude.use)return;
@@ -1035,8 +1221,71 @@ function bmThr(key,i){
 const bmThrs=key=>BM[key].t.map((_,i)=>bmThr(key,i));
 function bmBest(key){const a=S.bm[key];if(!a||!a.length)return null;const lower=BM[key].lower;return a.reduce((m,r)=>m==null?r.v:(lower?Math.min(m,r.v):Math.max(m,r.v)),null)}
 function bmTier(key){const v=bmBest(key);return v==null?null:ladderFloat(v,bmThrs(key),BM[key].lower)}
+// ---- derived attributes: END, REC, DIS, CHA ----
+// Ladders have one threshold per grade (Grade 5 … Special Grade).
+const END_LONG_KM=[0,2,4,6,8,12,16,21];        // longest single cardio session, km
+const END_LONG_MIN=[0,15,25,35,50,70,95,120];  // …or minutes, for cardio logged without distance
+const END_VOL_KM=[0,8,20,35,55,80,110,150];    // cardio km in the last 28 days
+const REC_SLEEP=[0,5,5.5,6,6.5,7,7.5,8];       // average hours slept, last 14 days
+const DIS_RATE=[0,.2,.35,.5,.62,.74,.85,.95];  // share of goals hit, last 28 days
+const CHA_COOP=25,CHA_PARTY=10;                // CHA points per co-op boss win / for being in a party
+const DIS_MIN_DAYS=14,REC_MIN_NIGHTS=7;
+const lastDays=(n,from)=>[...Array(n)].map((_,i)=>addDays(from,-i));
+function derivedTier(stat){
+  const R=C(),t=today(),start=startKey();
+  if(stat==='END'){
+    let longKm=0,longMin=0,volKm=0,any=false;const since=addDays(t,-27);
+    for(const k in S.hist)for(const w of S.hist[k].w||[]){
+      if(w.type!=='cardio')continue;any=true;
+      const km=+w.km||0,min=+w.min||0;longKm=Math.max(longKm,km);longMin=Math.max(longMin,min);if(k>=since&&k<=t)volKm+=km;
+    }
+    if(!any)return {t:0,src:'locked',note:'Log a cardio workout to unlock.'};
+    const long=Math.max(ladderFloat(longKm,END_LONG_KM,false),ladderFloat(longMin,END_LONG_MIN,false));
+    const vol=ladderFloat(volKm,END_VOL_KM,false);
+    return {t:(long+vol)/2,src:'earned',note:`Longest session ${r1(longKm)} km / ${Math.round(longMin)} min · ${r1(volKm)} km in 28 days`};
+  }
+  if(stat==='REC'){
+    const nights=lastDays(14,t).map(k=>S.hist[k]&&+S.hist[k].sl).filter(v=>v>0);
+    if(!nights.length)return {t:0,src:'locked',note:'Log your sleep on the Fuel tab to unlock.'};
+    const avg=nights.reduce((a,b)=>a+b,0)/nights.length;
+    const wo7=lastDays(7,t).filter(k=>(R.days[k]||{}).wo).length;
+    let tf=ladderFloat(avg,REC_SLEEP,false);if(wo7>=7)tf=Math.max(0,tf-1); // no rest day all week
+    const note=`${r1(avg)} h average over ${nights.length} night${nights.length>1?'s':''}${wo7>=7?' · −1 grade: no rest day this week':''}`;
+    if(nights.length<REC_MIN_NIGHTS)return {t:Math.min(tf,PROVISIONAL_CAP),src:'provisional',note:`${note}. Log ${REC_MIN_NIGHTS} of the last 14 nights to rank above ${TIERS[2]}.`};
+    return {t:tf,src:'earned',note};
+  }
+  if(stat==='DIS'){
+    // Yesterday and the 27 days before; today doesn't count until it's over.
+    const days=lastDays(28,addDays(t,-1)).filter(k=>k>=start);
+    if(!days.length)return {t:0,src:'locked',note:'Ranks from your consistency. Check back tomorrow.'};
+    const parts=[];
+    const qd=days.filter(k=>scheduledOn(k).length);
+    if(qd.length)parts.push(['quests cleared',qd.filter(k=>(R.days[k]||{}).clr).length/qd.length]);
+    if(days.some(k=>(R.days[k]||{}).fuelN))parts.push(['calorie target',days.filter(k=>(R.days[k]||{}).fuelOn).length/days.length]);
+    const wks=[...new Set(days.map(weekKey))].filter(wk=>addDays(wk,6)<t);
+    if(R.cnt.workouts&&wks.length)parts.push(['training weeks',wks.filter(wk=>(R.weeks[wk]||0)>=S.wkTarget).length/wks.length]);
+    const due=S.tasks.filter(tk=>tk.due&&tk.due>=days[days.length-1]&&tk.due<t);
+    if(due.length)parts.push(['tasks on time',due.filter(tk=>tk.done&&(tk.doneOn||t)<=tk.due).length/due.length]);
+    if(!parts.length)return {t:0,src:'locked',note:'Set daily quests or log meals, workouts or tasks to unlock.'};
+    const rate=parts.reduce((n,p)=>n+p[1],0)/parts.length,tf=ladderFloat(rate,DIS_RATE,false);
+    const note=`${Math.round(rate*100)}% of goals hit in ${days.length} day${days.length>1?'s':''} (${parts.map(p=>p[0]+' '+Math.round(p[1]*100)+'%').join(', ')})`;
+    if(days.length<DIS_MIN_DAYS)return {t:Math.min(tf,PROVISIONAL_CAP),src:'provisional',note:`${note}. Ranks above ${TIERS[2]} after ${DIS_MIN_DAYS} days.`};
+    return {t:tf,src:'earned',note};
+  }
+  if(stat==='CHA'){
+    const wins=Object.values(S.coop||{}).filter(Boolean).length,soc=S.social;
+    const friends=Math.min(soc.friends,FR_FRIEND_MAX);
+    let duels=0;for(const k in soc.duels)for(const id in soc.duels[k])if(soc.duels[k][id]==='w')duels++;
+    const cheers=Object.values(soc.cheers).reduce((n,v)=>n+Math.min(+v||0,FR_CHEER_DAY_MAX),0);
+    if(!S.party&&!wins&&!soc.friends&&!duels)return {t:0,src:'locked',note:'Add a friend or join a party to unlock.'};
+    const p=wins*CHA_COOP+(S.party?CHA_PARTY:0)+friends*FR_FRIEND_PTS+duels*FR_DUEL_PTS+cheers;
+    const bits=[S.party?'in '+S.party.name:'',wins?`${wins} co-op boss${wins===1?'':'es'}`:'',soc.friends?`${soc.friends} friend${soc.friends===1?'':'s'}`:'',duels?`${duels} duel${duels===1?'':'s'} won`:'',cheers?`${cheers} cheer pts`:''].filter(Boolean);
+    return {t:ptsTier(p),src:'earned',note:`${p} pts · ${bits.join(' · ')}`};
+  }
+}
 function statTier(stat){
   const R=C();
+  if(DERIVED.includes(stat))return derivedTier(stat);
   if(PHYS.includes(stat)){
     const ts=Object.keys(BM).filter(k=>BM[k].stat===stat).map(bmTier).filter(t=>t!=null);
     if(ts.length)return {t:ts.reduce((a,b)=>a+b,0)/ts.length,src:'verified',n:ts.length};
@@ -1044,7 +1293,7 @@ function statTier(stat){
   }
   return {t:ptsTier(R.pts[stat]),src:'earned'};
 }
-function overall(){const ts=STATS.map(s=>statTier(s).t);return ts.reduce((a,b)=>a+b,0)/ts.length}
+function overall(){const ts=STATS.map(statTier).filter(x=>x.src!=='locked').map(x=>x.t);return ts.reduce((a,b)=>a+b,0)/ts.length}
 function autoTitle(){return TIER_TITLES[tierName(overall())]||ST.person}
 function pathInfo(p){const R=C(),li=levelInfo(R.xp[p]);const tf=ladderFloat(li.L+li.rem/li.need,LVL_T,false);return {xp:R.xp[p],li,tf,tier:tierName(tf),streak:R.streak[p]}}
 
@@ -1415,8 +1664,9 @@ function weightChart(days){
 }
 
 // ================= UI state =================
-const TABS=['home','train','fuel','school','calendar','stats','profile','shop','party'];
+const TABS=['home','train','fuel','school','calendar','stats','profile','shop','party','friends'];
 let tab=lsGet('ascension-tab')||'home';if(!TABS.includes(tab))tab='home';
+{const m=/^#friends\/add\/([a-z0-9_]{3,20})$/i.exec(location.hash);if(m){fr.prefill=m[1].toLowerCase();tab='friends';try{history.replaceState(null,'','#friends')}catch(e){}}}
 if(location.hash&&TABS.includes(location.hash.slice(1)))tab=location.hash.slice(1);
 let sub={train:'log',fuel:'today',school:'tasks'};
 let selDate=today(),calMonth=today().slice(0,7),calSel=today(),ladderKey='bench',foodMeal='',woType='strength',exRows=null,classColor=CLASS_COLORS[1];
@@ -1435,7 +1685,7 @@ function pathHeader(p,extra){
     <div class="ps num"><span><b>${pi.li.rem}/${pi.li.need}</b> XP</span><span>Streak <b>${pi.streak.cur}</b> ${u}${pi.streak.cur===1?'':'s'}</span><span>Best <b>${pi.streak.best}</b></span>${extra||''}</div></div></section>`;
 }
 function diffSeg(name,val){return `<div class="seg" role="group" aria-label="Difficulty">${Object.keys(DIFF).map(k=>`<button type="button" data-act="seg" data-name="${name}" data-v="${k}" class="${val===k?'on':''}" aria-pressed="${val===k}" title="${DLAB[k]}">${DSHORT[k]}</button>`).join('')}</div><input type="hidden" name="${name}" value="${val}">`}
-const statSelect=(id,val)=>`<select name="${id}" id="${id}">${STATS.map(s=>`<option value="${s}" ${s===val?'selected':''}>${s} · ${STAT_NAMES[s]}</option>`).join('')}</select>`;
+const statSelect=(id,val)=>`<select name="${id}" id="${id}">${EARN_STATS.map(s=>`<option value="${s}" ${s===val?'selected':''}>${s} · ${STAT_NAMES[s]}</option>`).join('')}</select>`;
 const skillSelect=(id,val)=>`<select name="${id}" id="${id}"><option value="">None</option>${S.skills.map(s=>`<option value="${s.id}" ${s.id===val?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`;
 const classSelect=(id,val)=>`<select name="${id}" id="${id}"><option value="">No class</option>${S.classes.map(c=>`<option value="${c.id}" ${c.id===val?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`;
 const classOf=id=>S.classes.find(c=>c.id===id);
@@ -1498,7 +1748,7 @@ function renderHome(){
   <div class="streaks">${PATHK.map(p=>`<div class="sk" style="--pc:${PATHS[p].col}"><b class="num">${ICON.flame}${R.streak[p].cur}</b><span>${PATHS[p].name} · ${PATHS[p].unit}s</span></div>`).join('')}</div>
   ${pathTiles()}
   ${bossCard(R.boss[wkNow]||bossFor(wkNow,R),false)}
-  ${partyHomeCard()}
+  ${partyHomeCard()}${friendsHomeCard()}
   <div class="sectionhead"><h2>Daily Quests</h2><button class="addfab" data-act="qnew" aria-label="Add quest">${ICON.plus}</button></div>
   ${sch.length?`<div class="clearbar ${dn===sch.length?'ok':''} num"><span>${dn}/${sch.length} cleared</span><div class="xpbar"><i style="width:${dn/sch.length*100}%"></i></div><span>${h.clr?'Cleared':'+25 XP on clear'}</span></div>`:''}
   <div class="quests">${sch.length?sch.map(questCard).join(''):`<div class="empty">No quests scheduled today. Rest days don't break your streak.<br><br><button class="btn pri" data-act="qnew">Add a quest</button></div>`}</div>
@@ -1660,7 +1910,8 @@ function renderFuel(){
       <div>${mac('Protein',z.p,dt.p,'#ff7a59')}${mac('Carbs',z.c,T.c,'#ffc53d')}${mac('Fat',z.f,T.f,'#b07bff')}
         <div class="note">${on?'On target. +20 XP for this day.':`Land within 10% (${fmtN(dt.k*.9)}–${fmtN(dt.k*1.1)} kcal) to count as on target.`}</div>
         <div class="row" style="margin-top:10px;gap:8px"><span class="flabel">Water</span><div class="water" aria-label="${wa} of ${S.waterTarget} glasses">${[...Array(Math.max(S.waterTarget,wa))].map((_,i)=>`<span class="${i<wa?'on':''}"></span>`).join('')}</div></div>
-        <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm" data-act="water" data-d="-1" aria-label="Remove a glass">−</button><button class="btn sm" data-act="water" data-d="1">+ Glass</button><span class="note num">${wa}/${S.waterTarget}</span></div></div></section>
+        <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm" data-act="water" data-d="-1" aria-label="Remove a glass">−</button><button class="btn sm" data-act="water" data-d="1">+ Glass</button><span class="note num">${wa}/${S.waterTarget}</span></div>
+        <form class="row" data-form="sleep" style="margin-top:10px;gap:6px;align-items:flex-end" autocomplete="off"><div class="field grow"><label for="sl_h">Sleep the night before (hours)</label><input id="sl_h" name="h" type="number" min="0" max="16" step="0.25" inputmode="decimal" placeholder="7.5" value="${h.sl||''}"></div><button class="btn sm" type="submit">Save sleep</button></form></div></section>
     <section class="win stack"><div class="row between wrap"><h3>Find a food</h3><span class="note">Adds to ${esc(meal)}</span></div>
       <form class="row" data-form="offsearch" style="gap:8px" autocomplete="off"><input id="off_q" name="q" placeholder="Search, e.g. Clif bar" maxlength="80" aria-label="Search foods" style="flex:1" value="${esc(off.q)}"><button class="btn" type="submit">Search</button><button class="btn" type="button" data-act="scan" aria-label="Scan a barcode">Scan</button></form>
       <div id="offbox" class="stack" style="gap:6px">${offBox()}</div>
@@ -2092,7 +2343,8 @@ function radar(){
 function renderStats(){
   const R=C(),t=today(),ov=overall(),ovT=tierName(ov),li=levelInfo(R.total,needH);
   const statRows=STATS.map(s=>{const st=statTier(s),tn=tierName(st.t),next=TIERS[Math.floor(st.t)+1];
-    const src=st.src==='verified'?`From ${st.n} benchmark${st.n>1?'s':''}`:st.src==='provisional'?`Provisional (${R.pts[s]} pts). Log a benchmark to rank above ${TIERS[2]}.`:`${R.pts[s]} pts earned`;
+    const src=st.note?(st.src==='provisional'?'Provisional · ':'')+st.note:st.src==='verified'?`From ${st.n} benchmark${st.n>1?'s':''}`:st.src==='provisional'?`Provisional (${R.pts[s]} pts). Log a benchmark to rank above ${TIERS[2]}.`:`${R.pts[s]} pts earned`;
+    if(st.src==='locked')return `<div class="stat"><div class="hex sm none" role="img" aria-label="Locked">–</div><div style="min-width:0"><div class="sn">${s} <span class="note">· ${STAT_NAMES[s]}</span></div><div class="note">${esc(src)}</div></div><div><div class="sv num">—</div><div class="note" style="text-align:right">Locked</div></div></div>`;
     return `<div class="stat">${hex(tn,'sm')}<div style="min-width:0"><div class="sn">${s} <span class="note">· ${STAT_NAMES[s]}</span></div><div class="note">${esc(src)}</div><div class="mini"><i class="${tierCls(tn)}" style="width:${((st.t%1)*100).toFixed(0)}%"></i></div></div><div><div class="sv num">${statValue(st.t)}</div><div class="note" style="text-align:right">${next?'→ '+next:'Max'}</div></div></div>`}).join('');
   const paths=PATHK.map(p=>{const pi=pathInfo(p);return `<div class="pcard" style="--pc:${PATHS[p].col}">${hex(pi.tier)}<div style="min-width:0"><div class="row between wrap"><span class="pn">${PATHS[p].full}</span><span class="num" style="font-family:var(--f-display);font-weight:700">Lv ${pi.li.L}</span></div><div class="pbar" style="margin-top:6px"><i style="width:${(pi.li.rem/pi.li.need*100).toFixed(1)}%"></i></div><div class="ps num"><span><b>${fmtN(pi.xp)}</b> XP</span><span>${pi.li.need-pi.li.rem} to next level</span><span>Next rank at Lv ${LVL_T[Math.min(13,Math.floor(pi.tf)+1)]}</span></div></div></div>`}).join('');
   const sRows=[['Daily quests','daily','days'],['Training target','train','weeks'],['Calorie target','fuel','days'],['Studying','school','days'],['Any activity','active','days']].map(([l,k,u])=>`<tr><td>${l}</td><td class="num">${R.streak[k].cur} ${u}</td><td class="num">${R.streak[k].best} ${u}</td></tr>`).join('');
@@ -2110,7 +2362,7 @@ function renderStats(){
   return `${topbar('Stats')}
   <section class="win bracket radarwrap"><div>${radar()}</div><div class="overall">${hex(ovT)}<div class="big num">${statValue(ov)}</div><div class="lbl">Overall ${esc(ST.rankLabel(ovT))}</div><div class="note">${esc(S.title||autoTitle())} · Level ${li.L}</div><div class="note num">${fmtN(R.total)} total XP</div></div></section>
   <section class="stack"><h3>Paths</h3>${paths}<p class="note">Each path levels on its own XP. Path ranks: ${LVL_T.map((l,i)=>`${TIERS[i]} Lv ${l}`).join(' · ')}.</p></section>
-  <section class="win"><h3>Attributes</h3>${statRows}<p class="note">STR, AGI and VIT come from real benchmarks scaled to your bodyweight. INT and WIL come from points earned by studying, tasks, quests and streaks.</p></section>
+  <section class="win"><h3>Attributes</h3>${statRows}<p class="note">STR, AGI and VIT come from real benchmarks scaled to your bodyweight. INT and WIL come from points earned by studying, tasks, quests and streaks. END comes from your longest cardio session and your last 28 days of distance. REC comes from your average sleep over the last 14 nights. DIS is the share of your goals you hit over the last 28 days. CHA comes from your party and co-op boss wins. Locked attributes don't count toward your overall grade.</p></section>
   <section class="win"><h3>Streaks</h3><div style="overflow-x:auto"><table class="st"><thead><tr><th>Streak</th><th>Current</th><th>Best</th></tr></thead><tbody>${sRows}</tbody></table></div></section>
   <div class="kv"><div><b class="num">${fmtN(c.quests)}</b><span>Quests done</span></div><div><b class="num">${fmtN(c.workouts)}</b><span>Workouts</span></div><div><b class="num">${fmtDur(c.trainMin)}</b><span>Time training</span></div><div><b class="num">${r1(c.km)} km</b><span>Distance</span></div><div><b class="num">${fmtDur(c.studyMin)}</b><span>Time studying</span></div><div><b class="num">${c.tasksDone}</b><span>Tasks done (${c.tasksDone?Math.round(c.tasksOnTime/c.tasksDone*100):0}% on time)</span></div></div>
   <section class="win stack"><h3>XP by path · 30 days</h3>${xpChart}${legend(PATHK.map(p=>[PATHS[p].hex,PATHS[p].name]))}</section>
@@ -2135,6 +2387,7 @@ function renderProfile(){
   ${cloudCard()}
   ${appCard()}
   <section class="win stack"><div class="row between"><h3>Party</h3><button class="btn sm" data-act="tab" data-k="party">${S.party?'Open':'Set up'}</button></div><p class="note">${S.party?`You're in ${esc(S.party.name)} (code ${esc(S.party.code)}).`:'Share a leaderboard and a co-op weekly boss with friends.'}</p></section>
+  <section class="win stack"><div class="row between"><h3>Friends</h3><button class="btn sm" data-act="tab" data-k="friends">Open</button></div><p class="note">${sbUser&&fr.me?`You're @${esc(fr.me.handle)}${frAccepted().length?` with ${frAccepted().length} friend${frAccepted().length===1?'':'s'}`:''}${fr.list.some(x=>x.incoming)?' · requests waiting':''}.`:'Add friends by handle, compare grades, cheer each other on and duel for the most XP each week.'}</p></section>
   <section class="win stack"><h3>Style</h3>
     <div class="seg" role="group" aria-label="App style">${Object.entries(STYLES).map(([k,v])=>`<button type="button" data-act="style" data-v="${k}" class="${ST===v?'on':''}" aria-pressed="${ST===v}">${v.label}</button>`).join('')}</div>
     <p class="note">System: blue status window with ranks E to SS+. Sorcerer: crimson ink with Grade 5 to Special Grade. Your progress is the same in both.</p></section>
@@ -2200,7 +2453,7 @@ function renderNav(){
 function render(){
   const ae=document.activeElement,fid=ae&&ae.id,val=ae&&'value' in ae?ae.value:null;
   renderNav();
-  const v={home:renderHome,train:renderTrain,fuel:renderFuel,school:renderSchool,calendar:renderCalendar,stats:renderStats,profile:renderProfile,shop:renderShop,party:renderParty}[tab]||renderHome;
+  const v={home:renderHome,train:renderTrain,fuel:renderFuel,school:renderSchool,calendar:renderCalendar,stats:renderStats,profile:renderProfile,shop:renderShop,party:renderParty,friends:renderFriends}[tab]||renderHome;
   $('#app').innerHTML=v();
   if(fid&&fid!=='seldate'){const el=document.getElementById(fid);if(el&&el.tagName!=='BUTTON'){try{el.focus({preventScroll:true})}catch(e){}}}
 }
@@ -2339,6 +2592,14 @@ document.addEventListener('click',e=>{
     case 'pcopy':{const txt=`Join my Ascension party "${S.party.name}" with code ${S.party.code}: ${location.origin+location.pathname}#party`;try{navigator.clipboard.writeText(txt).then(()=>sys('Copied','Invite copied. Send it to your friend.'))}catch(e){sys('Invite code',S.party.code)}break}
     case 'prefresh':partyLoad().then(render);break;
     case 'pleave':if(armed(el))partyLeave();break;
+    case 'fraccept':frAccept(el.dataset.id);break;
+    case 'frdecline':frRemove(el.dataset.id,'Request declined');break;
+    case 'frcancel':frRemove(el.dataset.id,'Request cancelled');break;
+    case 'frremove':if(armed(el))frRemove(el.dataset.id,'Friend removed');break;
+    case 'frcheer':frCheer(el.dataset.id,el.dataset.k==='nudge'?'nudge':'cheer');break;
+    case 'frcmp':fr.cmp=el.dataset.id&&fr.cmp!==el.dataset.id?el.dataset.id:null;render();break;
+    case 'frrefresh':frLoad().then(render);break;
+    case 'frcopy':{const txt=`Add me on Ascension: @${fr.me?fr.me.handle:''} ${frInviteLink()}`;try{navigator.clipboard.writeText(txt).then(()=>sys('Copied','Invite copied. Send it to your friend.'),()=>sys('Your handle','@'+(fr.me?fr.me.handle:'')))}catch(e){sys('Your handle','@'+(fr.me?fr.me.handle:''))}break}
     case 'offpick':{const p=off.res&&off.res[+el.dataset.i];if(p){off.pick=p;off.g=p.serv||100;offPaint()}break}
     case 'offback':off.pick=null;if(!off.res)off.err='';offPaint();break;
     case 'offadd':{const p=off.pick;if(!p)break;const g=Math.max(1,Number(($('#off_g')||{}).value)||100),m=g/100;off.pick=null;addFood({n:`${p.name}, ${Math.round(g)} g`,k:p.k*m,p:p.p*m,c:p.c*m,f:p.f*m});break}
@@ -2433,6 +2694,7 @@ document.addEventListener('submit',e=>{
   }
   if(kind==='bm'){const k=f.dataset.k,v=parseBm(k,f.querySelector('input').value);if(!(v>0)){sys('Check the value',`Enter ${BM[k].name} as ${bmHint(k)}.`);return}commit(()=>{if(!logBenchmark(k,v,false))sys('Record logged',`${BM[k].name}: ${fmtBm(k,v)}. Best is still ${fmtBm(k,bmBest(k))}.`)});return}
   if(kind==='food'){const k=Number(fd.get('k'));if(!(k>=0)||!String(fd.get('n')||'').trim())return;addFood({n:String(fd.get('n')).trim(),k,p:fd.get('p'),c:fd.get('c'),f:fd.get('f')});return}
+  if(kind==='sleep'){const raw=String(fd.get('h')||'').trim(),v=Number(raw);if(raw&&!(v>=0&&v<=16))return;commit(()=>{const h=day(selDate);if(raw&&v>0)h.sl=Math.round(v*4)/4;else delete h.sl});sys('Sleep saved',raw&&v>0?`${Math.round(v*4)/4} h. Sleep sets your REC attribute.`:'Sleep cleared.');return}
   if(kind==='weight'){const v=Number(fd.get('v'));if(!(v>0))return;commit(()=>{const kg=r1(inW(v));day(selDate).wt=kg;const latest=Object.keys(S.hist).filter(k=>S.hist[k].wt).sort().pop();if(latest)S.bw=S.hist[latest].wt});sys('Weight saved',fmtW(r1(inW(v))));return}
   if(kind==='goal'){
     commit(()=>{S.goal=fd.get('g_goal')||'maintain';S.rate=Number(fd.get('g_rate'))||.5;S.act=fd.get('g_act')||'moderate';S.age=clamp(Number(fd.get('g_age'))||20,12,100);
@@ -2450,6 +2712,8 @@ document.addEventListener('submit',e=>{
     if(/^https?:/i.test(code)){try{const u=new URL(code),th=u.searchParams.get('token')||u.searchParams.get('token_hash');if(!th)throw 0;const ty=u.searchParams.get('type');args={token_hash:th,type:ty==='signup'||ty==='invite'||ty==='recovery'||ty==='email_change'?ty:'email'}}catch(e){cloudMsg='That doesn\'t look like the sign-in link from the email.';render();return}}
     sb.auth.verifyOtp(args).then(({error})=>{if(error){cloudMsg='That link or code didn\'t work (they expire after an hour and work once). Request a new email.';render()}else cloudMsg=''});return}
   if(kind==='pcreate'){const n=String(fd.get('n')||'').trim();if(n)partyCreate(n);return}
+  if(kind==='frclaim'){frClaim(String(fd.get('h')||''));return}
+  if(kind==='fradd'){frAdd(String(fd.get('h')||''));return}
   if(kind==='pjoin'){const c=String(fd.get('c')||'').trim();if(c)partyJoin(c);return}
   if(kind==='offsearch'){const q=String(fd.get('q')||'').trim();if(q.length<2)return;offSearch(q);return}
   if(kind==='barcode'){const c=String(fd.get('code')||'');stopScan();closeModal();offBarcode(c);return}
